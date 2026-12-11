@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบทะเบียนเอกสารและคลังภาพหลักฐาน</title>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    body { font-family: 'Sarabun', sans-serif; background-color: #f8fafc; color: #1e293b; }
+    h1, h2, h3, .font-heading { font-family: 'Prompt', sans-serif; }
+    .spin-icon { animation: spin 1s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- =========================================================================
+       การตั้งค่า API URL สำหรับเว็บไซต์ของคุณ (นำ Web App URL มาวางแทนที่ด้านล่าง)
+       ========================================================================= -->
+  <script>
+    const APPS_SCRIPT_API_URL = 'https://script.google.com/macros/s/AKfycbx6zwAw_H7NvbBmfxDcDt03JWaK_6CDktcb-nkgt7m147OSLzwUJXibRwjZI7YqhYXSuA/exec';
+  </script>
+
+  <!-- แถบแจ้งเตือนหากยังไม่ได้ใส่ URL API -->
+  <div id="setupBanner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-3 text-amber-800 text-xs sm:text-sm">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 text-amber-600"></i>
+        <span><strong>ยังไม่ได้เชื่อมต่อ API URL:</strong> กรุณาเปิดไฟล์ <code>index.html</code> แล้วนำลิงก์ Web App URL จาก Google Apps Script มาใส่ในตัวแปร <code>APPS_SCRIPT_API_URL</code> (หรือทดลองวางลิงก์ชั่วคราวด้านขวาเพื่อทดสอบทันที)</span>
+      </div>
+      <div class="flex items-center gap-2 w-full sm:w-auto">
+        <input type="text" id="tempApiInput" placeholder="วางลิงก์ https://script.google.com/macros/s/.../exec" class="text-xs px-2.5 py-1.5 rounded border border-amber-300 bg-white w-full sm:w-72">
+        <button onclick="applyTempApiUrl()" class="bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium px-3 py-1.5 rounded whitespace-nowrap cursor-pointer">เชื่อมต่อ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- แถบควบคุมด้านบน (Real-time Sync Header) -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="bg-indigo-600 text-white p-2.5 rounded-xl shadow-xs">
+          <i data-lucide="database-zap" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold text-slate-800">ระบบทะเบียนเอกสารและคลังภาพหลักฐาน</h1>
+          <p class="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+            <span class="inline-flex items-center gap-1 text-emerald-600 font-semibold">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              Real-time Sync
+            </span>
+            <span>•</span>
+            <span id="lastSyncText">รอการเชื่อมต่อฐานข้อมูล...</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="inline-flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-lg border border-slate-200 cursor-pointer text-xs font-medium text-slate-700">
+          <input type="checkbox" id="autoSyncToggle" checked onchange="toggleAutoSync()" class="rounded text-indigo-600 focus:ring-indigo-500">
+          <span>อัปเดตอัตโนมัติ (ทุก 60 วิ)</span>
+        </label>
+
+        <button id="btnManualSync" onclick="fetchRealData(true)" class="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-xs transition cursor-pointer">
+          <i id="syncIcon" data-lucide="refresh-cw" class="w-4 h-4"></i>
+          <span>ซิงค์ทันที</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
+
+    <!-- ==================== ส่วนที่ 1: ตารางรายการไฟล์เอกสาร 6 คอลัมน์ (Config1) ==================== -->
+    <section class="space-y-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-800 flex items-center gap-2">
+            <i data-lucide="file-spreadsheet" class="w-5 h-5 text-indigo-600"></i>
+            ส่วนที่ 1: ทะเบียนรายการไฟล์เอกสาร (Config1)
+          </h2>
+          <p class="text-xs text-slate-500 mt-0.5">ซิงค์รายชื่อไฟล์จริงจากโฟลเดอร์ Google Drive อัตโนมัติ</p>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input type="text" id="docSearchInput" onkeyup="filterDocuments()" placeholder="ค้นหาชื่อไฟล์เอกสาร..." class="w-full sm:w-64 pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <select id="docCategoryFilter" onchange="filterDocuments()" class="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="ALL">แสดงทุกหมวดหมู่</option>
+          </select>
+          <span id="docCountBadge" class="inline-flex items-center justify-center bg-indigo-50 text-indigo-700 text-xs font-semibold px-3 py-2 rounded-lg border border-indigo-100 whitespace-nowrap">
+            0 รายการ
+          </span>
+        </div>
+      </div>
+
+      <!-- ตาราง 6 คอลัมน์ -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs font-heading uppercase tracking-wider">
+                <th class="py-3.5 px-4 w-16 text-center">ลำดับ</th>
+                <th class="py-3.5 px-4 w-1/4">หมวดหมู่ข้อมูล (Config1)</th>
+                <th class="py-3.5 px-4">ชื่อไฟล์เอกสาร</th>
+                <th class="py-3.5 px-4 w-36">ประเภท / ขนาด</th>
+                <th class="py-3.5 px-4 w-40">วันที่แก้ไขล่าสุด</th>
+                <th class="py-3.5 px-4 w-32 text-center">เปิดดูเอกสาร</th>
+              </tr>
+            </thead>
+            <tbody id="docTableBody" class="divide-y divide-slate-100 text-sm">
+              <tr>
+                <td colspan="6" class="py-12 text-center text-slate-400">
+                  <div class="flex flex-col items-center justify-center gap-2">
+                    <i data-lucide="loader-2" class="w-6 h-6 spin-icon text-indigo-600"></i>
+                    <span>กำลังดึงข้อมูลไฟล์เอกสารจริงจาก Google Drive...</span>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ส่วนที่ 2: คลังภาพหลักฐานตามโฟลเดอร์ (Config2) ==================== -->
+    <section class="space-y-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-800 flex items-center gap-2">
+            <i data-lucide="images" class="w-5 h-5 text-indigo-600"></i>
+            ส่วนที่ 2: คลังภาพหลักฐานตามโฟลเดอร์ (Config2)
+          </h2>
+          <p class="text-xs text-slate-500 mt-0.5">สุ่มแสดงภาพจริงจากโฟลเดอร์ พร้อมปุ่มสุ่มใหม่ ดูทั้งหมด และขยายเต็มจอ</p>
+        </div>
+
+        <div class="flex items-center gap-2.5">
+          <div class="relative flex-1 sm:w-64">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input type="text" id="photoSearchInput" onkeyup="filterPhotoFolders()" placeholder="ค้นหาชื่อหมวดหมู่ภาพ..." class="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <span id="folderCountBadge" class="bg-emerald-50 text-emerald-700 text-xs font-semibold px-3 py-2 rounded-lg border border-emerald-100 whitespace-nowrap">
+            0 โฟลเดอร์
+          </span>
+        </div>
+      </div>
+
+      <!-- การ์ดแสดงผลโฟลเดอร์รูปภาพ -->
+      <div id="photoCardsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div class="col-span-full py-12 text-center text-slate-400 bg-white rounded-xl border border-slate-200">
+          <div class="flex flex-col items-center justify-center gap-2">
+            <i data-lucide="loader-2" class="w-6 h-6 spin-icon text-indigo-600"></i>
+            <span>กำลังดึงข้อมูลรูปภาพจริงจากโฟลเดอร์ Google Drive...</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== MODAL: ดูรูปทั้งหมดในโฟลเดอร์ ==================== -->
+  <div id="folderGalleryModal" class="fixed inset-0 z-40 hidden bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-5xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 id="modalFolderTitle" class="text-lg font-bold text-slate-800"></h3>
+          <p id="modalFolderSubtitle" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <a id="modalDriveLink" href="#" target="_blank" class="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 bg-indigo-50 px-3 py-2 rounded-lg transition">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i> เปิดใน Drive
+          </a>
+          <button onclick="closeFolderModal()" class="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 rounded-lg transition">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+      <div id="modalPhotosGrid" class="p-6 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 bg-slate-100 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- ==================== FULLSCREEN LIGHTBOX ==================== -->
+  <div id="lightboxModal" class="fixed inset-0 z-50 hidden bg-black/95 flex flex-col justify-between select-none">
+    <div class="flex items-center justify-between px-6 py-4 text-white bg-gradient-to-b from-black/70 to-transparent z-10">
+      <div class="truncate pr-4">
+        <p id="lightboxTitle" class="text-sm font-medium truncate"></p>
+        <p id="lightboxCounter" class="text-xs text-slate-400"></p>
+      </div>
+      <div class="flex items-center gap-3">
+        <a id="lightboxDriveLink" href="#" target="_blank" class="p-2 text-slate-300 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition" title="เปิดไฟล์ต้นฉบับใน Google Drive">
+          <i data-lucide="external-link" class="w-5 h-5"></i>
+        </a>
+        <button onclick="closeLightbox()" class="p-2 text-slate-300 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition" title="ปิดเต็มจอ (Esc)">
+          <i data-lucide="x" class="w-6 h-6"></i>
+        </button>
+      </div>
+    </div>
+
+    <div class="relative flex-1 flex items-center justify-center p-4 overflow-hidden">
+      <button id="lightboxPrevBtn" onclick="navigateLightbox(-1)" class="absolute left-4 p-3 rounded-full bg-white/10 hover:bg-white/25 text-white transition z-10">
+        <i data-lucide="chevron-left" class="w-7 h-7"></i>
+      </button>
+      <img id="lightboxImage" src="" alt="Preview" class="max-h-[82vh] max-w-[90vw] object-contain rounded shadow-2xl transition-opacity duration-200">
+      <button id="lightboxNextBtn" onclick="navigateLightbox(1)" class="absolute right-4 p-3 rounded-full bg-white/10 hover:bg-white/25 text-white transition z-10">
+        <i data-lucide="chevron-right" class="w-7 h-7"></i>
+      </button>
+    </div>
+
+    <div class="text-center py-3 text-xs text-slate-400">
+      ใช้ปุ่มลูกศรซ้าย/ขวา เพื่อเลื่อนดูภาพ หรือกดปุ่ม ESC เพื่อปิดหน้าต่างเต็มจอ
+    </div>
+  </div>
+
+  <script>
+    let activeApiUrl = APPS_SCRIPT_API_URL;
+    let docCategories = [];
+    let allDocsList = [];
+    let photoFoldersList = [];
+    let randomIndexState = {};
+    let autoSyncInterval = null;
+    let isLoading = false;
+
+    let lightboxImages = [];
+    let lightboxIndex = 0;
+
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+
+      // ตรวจสอบว่ามีการตั้งค่า URL หรือยัง หรือมีบันทึกไว้ใน localStorage
+      const savedUrl = localStorage.getItem('km_apps_script_api_url');
+      if (activeApiUrl.includes('วาง_DEPLOYMENT_ID')) {
+        if (savedUrl && savedUrl.startsWith('https://script.google.com/')) {
+          activeApiUrl = savedUrl;
+        } else {
+          document.getElementById('setupBanner').classList.remove('hidden');
+          document.getElementById('lastSyncText').textContent = 'รอการใส่ลิงก์ API จาก Google Apps Script';
+          document.getElementById('docTableBody').innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-500">กรุณานำลิงก์ Web App URL มาใส่ในโค้ดหรือช่องด้านบนเพื่อเริ่มดึงข้อมูลจริง</td></tr>`;
+          document.getElementById('photoCardsGrid').innerHTML = `<div class="col-span-full py-10 text-center text-slate-500 bg-white rounded-xl border border-slate-200">กรุณานำลิงก์ Web App URL มาใส่ในโค้ดหรือช่องด้านบนเพื่อเริ่มดึงข้อมูลจริง</div>`;
+          return;
+        }
+      }
+
+      fetchRealData(false);
+      startAutoSync();
+
+      document.addEventListener('keydown', (e) => {
+        if (!document.getElementById('lightboxModal').classList.contains('hidden')) {
+          if (e.key === 'Escape') closeLightbox();
+          if (e.key === 'ArrowLeft') navigateLightbox(-1);
+          if (e.key === 'ArrowRight') navigateLightbox(1);
+        }
+      });
+    });
+
+    function applyTempApiUrl() {
+      const val = document.getElementById('tempApiInput').value.trim();
+      if (!val.startsWith('https://script.google.com/')) {
+        alert('กรุณากรอก URL ของ Google Apps Script Web App ให้ถูกต้อง (ขึ้นต้นด้วย https://script.google.com/...)');
+        return;
+      }
+      activeApiUrl = val;
+      localStorage.setItem('km_apps_script_api_url', val);
+      document.getElementById('setupBanner').classList.add('hidden');
+      fetchRealData(true);
+      startAutoSync();
+    }
+
+    function startAutoSync() {
+      if (autoSyncInterval) clearInterval(autoSyncInterval);
+      autoSyncInterval = setInterval(() => {
+        if (document.getElementById('autoSyncToggle').checked && !isLoading) {
+          fetchRealData(false);
+        }
+      }, 60000);
+    }
+
+    function toggleAutoSync() {
+      if (document.getElementById('autoSyncToggle').checked) {
+        startAutoSync();
+      } else if (autoSyncInterval) {
+        clearInterval(autoSyncInterval);
+      }
+    }
+
+    async function fetchRealData(isManual) {
+      if (isLoading || !activeApiUrl || activeApiUrl.includes('วาง_DEPLOYMENT_ID')) return;
+      isLoading = true;
+
+      const syncIcon = document.getElementById('syncIcon');
+      const btnSync = document.getElementById('btnManualSync');
+      syncIcon.classList.add('spin-icon');
+      btnSync.disabled = true;
+      btnSync.classList.add('opacity-75');
+
+      try {
+        // เติม timestamp ป้องกัน browser cache เพื่อให้ได้ข้อมูล Real-time จริง
+        const separator = activeApiUrl.includes('?') ? '&' : '?';
+        const response = await fetch(`${activeApiUrl}${separator}_t=${Date.now()}`, {
+          method: 'GET',
+          redirect: 'follow'
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP Error: ${response.status}`);
+        }
+
+        const res = await response.json();
+
+        if (!res || !res.success) {
+          throw new Error(res ? res.error : 'ไม่สามารถอ่านข้อมูล JSON จาก API ได้');
+        }
+
+        document.getElementById('lastSyncText').textContent = 'อัปเดตข้อมูลจริงล่าสุด: ' + res.lastSync;
+
+        // ประมวลผลส่วนที่ 1
+        docCategories = res.docCategories || [];
+        updateCategoryDropdown();
+        flattenDocuments();
+        filterDocuments();
+
+        // ประมวลผลส่วนที่ 2
+        photoFoldersList = res.photoFolders || [];
+        photoFoldersList.forEach((folder, idx) => {
+          if (folder.photos && folder.photos.length > 0) {
+            if (randomIndexState[idx] === undefined || randomIndexState[idx] >= folder.photos.length) {
+              randomIndexState[idx] = Math.floor(Math.random() * folder.photos.length);
+            }
+          }
+        });
+        filterPhotoFolders();
+
+      } catch (err) {
+        showErrorState(err.message);
+      } finally {
+        isLoading = false;
+        syncIcon.classList.remove('spin-icon');
+        btnSync.disabled = false;
+        btnSync.classList.remove('opacity-75');
+      }
+    }
+
+    function showErrorState(msg) {
+      document.getElementById('lastSyncText').textContent = 'เกิดข้อผิดพลาดในการซิงค์ข้อมูล';
+      document.getElementById('docTableBody').innerHTML = `<tr><td colspan="6" class="py-8 text-center text-rose-600">ไม่สามารถดึงข้อมูลได้: ${escapeHtml(msg)}</td></tr>`;
+      document.getElementById('photoCardsGrid').innerHTML = `<div class="col-span-full py-8 text-center text-rose-600 bg-white rounded-xl border border-slate-200">ไม่สามารถดึงข้อมูลได้: ${escapeHtml(msg)}</div>`;
+    }
+
+    // ==================== ส่วนที่ 1: จัดการตาราง 6 คอลัมน์ ====================
+    function updateCategoryDropdown() {
+      const select = document.getElementById('docCategoryFilter');
+      const prevVal = select.value;
+      select.innerHTML = `<option value="ALL">แสดงทุกหมวดหมู่ (${docCategories.length} หมวด)</option>`;
+      docCategories.forEach((cat, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `${cat.categoryName} (${cat.fileCount} ไฟล์)`;
+        select.appendChild(opt);
+      });
+      if (prevVal !== 'ALL' && docCategories[Number(prevVal)]) {
+        select.value = prevVal;
+      }
+    }
+
+    function flattenDocuments() {
+      allDocsList = [];
+      docCategories.forEach((cat, idx) => {
+        if (cat.files && cat.files.length > 0) {
+          cat.files.forEach((file) => {
+            allDocsList.push({
+              catIdx: String(idx),
+              categoryName: cat.categoryName,
+              folderName: cat.folderName,
+              fileName: file.name,
+              mimeType: file.mimeType,
+              size: file.size,
+              lastUpdated: file.lastUpdated,
+              fileUrl: file.url
+            });
+          });
+        }
+      });
+    }
+
+    function filterDocuments() {
+      const keyword = document.getElementById('docSearchInput').value.toLowerCase().trim();
+      const catFilter = document.getElementById('docCategoryFilter').value;
+
+      const filtered = allDocsList.filter(item => {
+        const matchCat = (catFilter === 'ALL') || (item.catIdx === catFilter);
+        const matchKey = !keyword ||
+          item.fileName.toLowerCase().includes(keyword) ||
+          item.categoryName.toLowerCase().includes(keyword) ||
+          item.mimeType.toLowerCase().includes(keyword);
+        return matchCat && matchKey;
+      });
+
+      document.getElementById('docCountBadge').textContent = `${filtered.length} รายการ`;
+      const tbody = document.getElementById('docTableBody');
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-400">ไม่พบไฟล์เอกสารในโฟลเดอร์ที่ตรงกับเงื่อนไข</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((row, index) => `
+        <tr class="hover:bg-indigo-50/40 transition-colors">
+          <td class="py-3.5 px-4 text-center font-medium text-slate-500">${index + 1}</td>
+          <td class="py-3.5 px-4">
+            <div class="font-medium text-slate-800">${escapeHtml(row.categoryName)}</div>
+            <div class="text-xs text-slate-400 truncate max-w-[220px]" title="${escapeHtml(row.folderName)}">📁 ${escapeHtml(row.folderName)}</div>
+          </td>
+          <td class="py-3.5 px-4">
+            <a href="${row.fileUrl}" target="_blank" class="font-medium text-indigo-600 hover:text-indigo-800 hover:underline flex items-center gap-2">
+              <i data-lucide="file-text" class="w-4 h-4 shrink-0 text-indigo-500"></i>
+              <span class="line-clamp-2">${escapeHtml(row.fileName)}</span>
+            </a>
+          </td>
+          <td class="py-3.5 px-4">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+              ${escapeHtml(row.mimeType)}
+            </span>
+            <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(row.size)}</div>
+          </td>
+          <td class="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">${escapeHtml(row.lastUpdated)}</td>
+          <td class="py-3.5 px-4 text-center">
+            <a href="${row.fileUrl}" target="_blank" class="inline-flex items-center gap-1 bg-white hover:bg-indigo-600 text-indigo-600 hover:text-white border border-indigo-200 hover:border-indigo-600 text-xs font-medium px-3 py-1.5 rounded-lg transition">
+              <span>เปิดเอกสาร</span>
+              <i data-lucide="external-link" class="w-3 h-3"></i>
+            </a>
+          </td>
+        </tr>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    // ==================== ส่วนที่ 2: จัดการการ์ดคลังภาพหลักฐาน ====================
+    function filterPhotoFolders() {
+      const keyword = document.getElementById('photoSearchInput').value.toLowerCase().trim();
+      const filtered = photoFoldersList
+        .map((folder, originalIdx) => ({ ...folder, originalIdx }))
+        .filter(f => !keyword || f.categoryName.toLowerCase().includes(keyword) || f.folderName.toLowerCase().includes(keyword));
+
+      document.getElementById('folderCountBadge').textContent = `${filtered.length} โฟลเดอร์`;
+      const grid = document.getElementById('photoCardsGrid');
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="col-span-full py-10 text-center text-slate-400 bg-white rounded-xl border border-slate-200">ไม่พบโฟลเดอร์รูปภาพที่ค้นหา</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map((folder) => {
+        const idx = folder.originalIdx;
+        const hasPhotos = folder.photos && folder.photos.length > 0;
+        const randIdx = randomIndexState[idx] || 0;
+        const activePhoto = hasPhotos ? folder.photos[randIdx] : null;
+
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
+            <div class="p-4 border-b border-slate-100 flex items-start justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-slate-800 text-base line-clamp-1" title="${escapeHtml(folder.categoryName)}">${escapeHtml(folder.categoryName)}</h3>
+                <p class="text-xs text-slate-400 truncate mt-0.5" title="${escapeHtml(folder.folderName)}">📁 ${escapeHtml(folder.folderName)}</p>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 text-xs font-semibold px-2.5 py-1 rounded-full">
+                📷 ${folder.photoCount} รูป
+              </span>
+            </div>
+
+            <div class="relative aspect-[16/10] bg-slate-100 flex items-center justify-center overflow-hidden group">
+              ${hasPhotos ? `
+                <img id="cardImg_${idx}" src="${activePhoto.thumbUrl}" alt="${escapeHtml(activePhoto.name)}"
+                     onclick="openLightbox(${idx}, ${randIdx})"
+                     class="w-full h-full object-cover cursor-zoom-in group-hover:scale-105 transition-transform duration-300" loading="lazy">
+                <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors pointer-events-none flex items-center justify-center">
+                  <span class="opacity-0 group-hover:opacity-100 bg-black/70 text-white text-xs px-3 py-1.5 rounded-full transition-opacity flex items-center gap-1.5">
+                    <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i> ขยายเต็มจอ
+                  </span>
+                </div>
+                <div id="cardCaption_${idx}" class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/75 via-black/40 to-transparent px-3 py-2 text-white text-xs truncate">
+                  ${escapeHtml(activePhoto.name)}
+                </div>
+              ` : `
+                <div class="text-center p-4 text-slate-400">
+                  <i data-lucide="image-off" class="w-8 h-8 mx-auto mb-1 opacity-50"></i>
+                  <p class="text-xs">${escapeHtml(folder.status === 'ปกติ' ? 'ยังไม่มีไฟล์รูปภาพในโฟลเดอร์นี้' : folder.status)}</p>
+                </div>
+              `}
+            </div>
+
+            <div class="p-3 bg-slate-50 border-t border-slate-100 grid grid-cols-2 gap-2">
+              <button onclick="shufflePhoto(${idx})" ${!hasPhotos || folder.photoCount <= 1 ? 'disabled' : ''}
+                      class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition
+                      ${hasPhotos && folder.photoCount > 1
+                        ? 'bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-700 border-slate-200 hover:border-amber-300 cursor-pointer'
+                        : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'}">
+                <span>🔀 สุ่มรูปใหม่</span>
+              </button>
+
+              <button onclick="openFolderModal(${idx})" ${!hasPhotos ? 'disabled' : ''}
+                      class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition
+                      ${hasPhotos
+                        ? 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed'}">
+                <span>🖼️ ดูรูปทั้งหมด (${folder.photoCount})</span>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function shufflePhoto(folderIdx) {
+      const folder = photoFoldersList[folderIdx];
+      if (!folder || !folder.photos || folder.photos.length <= 1) return;
+
+      const current = randomIndexState[folderIdx] || 0;
+      let next = current;
+      while (next === current) {
+        next = Math.floor(Math.random() * folder.photos.length);
+      }
+      randomIndexState[folderIdx] = next;
+
+      const photo = folder.photos[next];
+      const imgEl = document.getElementById(`cardImg_${folderIdx}`);
+      const capEl = document.getElementById(`cardCaption_${folderIdx}`);
+
+      if (imgEl) {
+        imgEl.style.opacity = '0.4';
+        imgEl.src = photo.thumbUrl;
+        imgEl.setAttribute('onclick', `openLightbox(${folderIdx}, ${next})`);
+        imgEl.onload = () => { imgEl.style.opacity = '1'; };
+      }
+      if (capEl) capEl.textContent = photo.name;
+    }
+
+    // ==================== MODAL & LIGHTBOX ====================
+    function openFolderModal(folderIdx) {
+      const folder = photoFoldersList[folderIdx];
+      if (!folder || !folder.photos || folder.photos.length === 0) return;
+
+      document.getElementById('modalFolderTitle').textContent = folder.categoryName;
+      document.getElementById('modalFolderSubtitle').textContent = `โฟลเดอร์: ${folder.folderName} • จำนวนภาพทั้งหมด ${folder.photoCount} รูป`;
+      document.getElementById('modalDriveLink').href = folder.folderUrl || '#';
+
+      document.getElementById('modalPhotosGrid').innerHTML = folder.photos.map((photo, pIdx) => `
+        <div onclick="openLightbox(${folderIdx}, ${pIdx})" class="group relative aspect-square bg-white rounded-xl overflow-hidden border border-slate-200 cursor-zoom-in">
+          <img src="${photo.thumbUrl}" alt="${escapeHtml(photo.name)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy">
+          <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2 text-white text-[11px] truncate">
+            ${escapeHtml(photo.name)}
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('folderGalleryModal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeFolderModal() {
+      document.getElementById('folderGalleryModal').classList.add('hidden');
+    }
+
+    function openLightbox(folderIdx, photoIdx) {
+      const folder = photoFoldersList[folderIdx];
+      if (!folder || !folder.photos) return;
+      lightboxImages = folder.photos;
+      lightboxIndex = photoIdx;
+      renderLightbox();
+      document.getElementById('lightboxModal').classList.remove('hidden');
+    }
+
+    function renderLightbox() {
+      if (!lightboxImages.length) return;
+      const photo = lightboxImages[lightboxIndex];
+      const img = document.getElementById('lightboxImage');
+      img.style.opacity = '0.5';
+      img.src = photo.fullUrl;
+      img.onload = () => { img.style.opacity = '1'; };
+
+      document.getElementById('lightboxTitle').textContent = photo.name;
+      document.getElementById('lightboxCounter').textContent = `ภาพที่ ${lightboxIndex + 1} จาก ${lightboxImages.length}`;
+      document.getElementById('lightboxDriveLink').href = photo.driveUrl;
+
+      document.getElementById('lightboxPrevBtn').style.display = lightboxImages.length > 1 ? 'block' : 'none';
+      document.getElementById('lightboxNextBtn').style.display = lightboxImages.length > 1 ? 'block' : 'none';
+    }
+
+    function navigateLightbox(step) {
+      if (lightboxImages.length <= 1) return;
+      lightboxIndex = (lightboxIndex + step + lightboxImages.length) % lightboxImages.length;
+      renderLightbox();
+    }
+
+    function closeLightbox() {
+      document.getElementById('lightboxModal').classList.add('hidden');
+      document.getElementById('lightboxImage').src = '';
+    }
+
+    function escapeHtml(text) {
+      if (!text) return '';
+      return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+  </script>
+</body>
+</html>
